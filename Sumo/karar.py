@@ -1,4 +1,7 @@
+import json
 import os
+import xml.etree.ElementTree as ET
+
 import traci
 
 KAVSAKLAR = {
@@ -14,6 +17,43 @@ ARDISIK = 3          # kac pencere ust uste gelmeli
 MIN_ARALIK = 60      # iki plan degisikligi arasi en az sure (sn)
 UZATMA = float(os.getenv("UZATMA", "1.5"))   # Plan B'de yesil sure carpani
 ADAPTIF = os.getenv("ADAPTIF", "1") == "1"   # 0 yapilirsa sabit zamanli calisir
+
+SENARYO = os.getenv("SENARYO", "S1")
+NORMAL_OLCEK = 0.5                 # S1: normal trafik
+ZIRVE_OLCEK = 0.7                  # S2: ani talep artisi
+OLAY_BASLA, OLAY_BITIR = 900, 2700  # S2 ve S3 olayinin zamani (sn)
+KAZA_YOLU = "-205802840#2"         # S3: K2 girisinde kaza/yol calismasi olan yol
+KAZA_HIZI = 1.5                    # olay sirasinda bu yoldaki en yuksek hiz (m/s)
+
+
+eski_hizlar = {}
+
+
+def senaryo_uygula(t):
+    if SENARYO == "S2" and t == OLAY_BASLA:
+        traci.simulation.setScale(ZIRVE_OLCEK)
+    elif SENARYO == "S2" and t == OLAY_BITIR:
+        traci.simulation.setScale(NORMAL_OLCEK)
+    elif SENARYO == "S3" and t == OLAY_BASLA:
+        for i in range(traci.edge.getLaneNumber(KAZA_YOLU)):
+            serit = f"{KAZA_YOLU}_{i}"
+            eski_hizlar[serit] = traci.lane.getMaxSpeed(serit)
+            traci.lane.setMaxSpeed(serit, KAZA_HIZI)
+    elif SENARYO == "S3" and t == OLAY_BITIR:
+        for serit, hiz in eski_hizlar.items():
+            traci.lane.setMaxSpeed(serit, hiz)
+
+
+def yolculuk_ozeti(dosya):
+    araclar = ET.parse(dosya).getroot().findall("tripinfo")
+    ort = lambda alan: sum(float(a.get(alan)) for a in araclar) / len(araclar)
+    return {
+        "seyahat_sn": ort("duration"),
+        "bekleme_sn": ort("waitingTime"),
+        "durus_sayisi": ort("waitingCount"),
+        "ort_hiz": sum(float(a.get("routeLength")) for a in araclar) / sum(float(a.get("duration")) for a in araclar),
+        "tamamlayan_arac": sum(1 for a in araclar if float(a.get("arrival")) >= 0),
+    }
 
 
 def yesil_mi(faz):
@@ -46,7 +86,9 @@ def en_yogun_faz(tls, a):
 
 def calistir(gui=True):
     program = "sumo-gui" if gui else "sumo"
-    traci.start([program, "-c", "akcaray.sumocfg", "--seed", os.getenv("TOHUM", "1"), "--no-warnings", "--scale", os.getenv("OLCEK", "0.5")])
+    cikti = f"tripinfo_{SENARYO}_{int(ADAPTIF)}_{os.getenv('TOHUM', '1')}.xml"
+    traci.start([program, "-c", "akcaray.sumocfg", "--seed", os.getenv("TOHUM", "1"), "--no-warnings", "--scale", str(NORMAL_OLCEK),
+                 "--tripinfo-output", cikti, "--tripinfo-output.write-unfinished"])
 
     durum = {}
     for ad, tls in KAVSAKLAR.items():
@@ -63,6 +105,7 @@ def calistir(gui=True):
 
     toplam_kuyruk = 0
     for t in range(1, 3601):
+        senaryo_uygula(t)
         traci.simulationStep()
         for ad, d in durum.items():
             kuyruk = sum(traci.lane.getLastStepHaltingNumber(s) for s in d["seritler"])
@@ -91,10 +134,15 @@ def calistir(gui=True):
                 traci.trafficlight.setProgram(d["tls"], program_id)
                 d["plan"] = yeni
                 d["son_degisim"] = t
-                print(f"{t} sn | {ad} | ortalama kuyruk {ortalama:.1f} | Plan {yeni}'ye gecildi")
+                print(f"{t} sn | {ad} | ortalama kuyruk {ortalama:.1f} | yeni plan: {yeni}")
 
     traci.close()
-    print(f"\n{'Adaptif' if ADAPTIF else 'Sabit'} | 3 kavsakta ortalama kuyruk: {toplam_kuyruk / 3600 / 3:.2f}")
+    sonuc = {"senaryo": SENARYO, "kontrol": "adaptif" if ADAPTIF else "sabit",
+             "tohum": int(os.getenv("TOHUM", "1")), "kuyruk": toplam_kuyruk / 3600 / 3}
+    sonuc.update(yolculuk_ozeti(cikti))
+    os.remove(cikti)
+    print(f"\n{SENARYO} {sonuc['kontrol']} | 3 kavsakta ortalama kuyruk: {sonuc['kuyruk']:.2f}")
+    print("SONUC " + json.dumps(sonuc))
 
 
 if __name__ == "__main__":
