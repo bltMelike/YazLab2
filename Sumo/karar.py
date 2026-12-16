@@ -16,29 +16,44 @@ UZATMA = float(os.getenv("UZATMA", "1.5"))   # Plan B'de yesil sure carpani
 ADAPTIF = os.getenv("ADAPTIF", "1") == "1"   # 0 yapilirsa sabit zamanli calisir
 
 
-def plan_b_olustur(tls):
-    """Mevcut planin (Plan A) yesil surelerini uzatarak Plan B'yi tanimlar."""
+def yesil_mi(faz):
+    return "G" in faz.state and "y" not in faz.state
+
+
+def planlari_olustur(tls):
+    """Her yesil faz icin, yalnizca o fazi uzatan hazir bir Plan B tanimlar."""
     a = traci.trafficlight.getAllProgramLogics(tls)[0]
-    fazlar = []
-    for f in a.phases:
-        yesil = "G" in f.state and "y" not in f.state
-        sure = f.duration * UZATMA if yesil else f.duration
-        fazlar.append(traci.trafficlight.Phase(sure, f.state))
-    traci.trafficlight.setProgramLogic(tls, traci.trafficlight.Logic("planB", 0, 0, fazlar))
+    for i, hedef in enumerate(a.phases):
+        if not yesil_mi(hedef):
+            continue
+        fazlar = [traci.trafficlight.Phase(f.duration * UZATMA if j == i else f.duration, f.state)
+                  for j, f in enumerate(a.phases)]
+        traci.trafficlight.setProgramLogic(tls, traci.trafficlight.Logic(f"planB{i}", 0, 0, fazlar))
     traci.trafficlight.setProgram(tls, a.programID)
-    return a.programID
+    return a
+
+
+def en_yogun_faz(tls, a):
+    """En cok bekleyen araca yesil veren fazin numarasi."""
+    baglantilar = traci.trafficlight.getControlledLinks(tls)
+
+    def bekleyen(i):
+        seritler = {b[0] for k, grup in enumerate(baglantilar) if a.phases[i].state[k] in "Gg" for b in grup}
+        return sum(traci.lane.getLastStepHaltingNumber(s) for s in seritler)
+
+    return max((i for i, f in enumerate(a.phases) if yesil_mi(f)), key=bekleyen)
 
 
 def calistir(gui=True):
     program = "sumo-gui" if gui else "sumo"
-    traci.start([program, "-c", "akcaray.sumocfg", "--seed", os.getenv("TOHUM", "1"), "--no-warnings"])
+    traci.start([program, "-c", "akcaray.sumocfg", "--seed", os.getenv("TOHUM", "1"), "--no-warnings", "--scale", os.getenv("OLCEK", "0.5")])
 
     durum = {}
     for ad, tls in KAVSAKLAR.items():
         durum[ad] = {
             "tls": tls,
             "seritler": set(traci.trafficlight.getControlledLanes(tls)),
-            "plan_a": plan_b_olustur(tls),
+            "plan_a": planlari_olustur(tls),
             "plan": "A",
             "olcumler": [],
             "yuksek": 0,
@@ -69,7 +84,11 @@ def calistir(gui=True):
                 yeni = "A"
 
             if ADAPTIF and yeni != d["plan"] and t - d["son_degisim"] >= MIN_ARALIK:
-                traci.trafficlight.setProgram(d["tls"], "planB" if yeni == "B" else d["plan_a"])
+                if yeni == "B":
+                    program_id = f"planB{en_yogun_faz(d['tls'], d['plan_a'])}"
+                else:
+                    program_id = d["plan_a"].programID
+                traci.trafficlight.setProgram(d["tls"], program_id)
                 d["plan"] = yeni
                 d["son_degisim"] = t
                 print(f"{t} sn | {ad} | ortalama kuyruk {ortalama:.1f} | Plan {yeni}'ye gecildi")
