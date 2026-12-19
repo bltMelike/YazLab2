@@ -1,0 +1,198 @@
+{
+ "uid": "trafik-adaptif",
+ "title": "Adaptif trafik sinyal kontrolü",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "5s",
+ "time": {
+  "from": "now-15m",
+  "to": "now"
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "table",
+   "title": "Kavşakların anlık durumu (son pencere)",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "sql",
+     "rawSql": "SELECT kavsak AS Kavsak, argMax(seviye, olusma) AS Yogunluk, round(argMax(kuyruk, olusma),1) AS Kuyruk, round(argMax(bekleme, olusma),0) AS Bekleme, round(argMax(ort_hiz, olusma),1) AS Hiz FROM trafik.gostergeler WHERE calisma_id = (SELECT argMax(calisma_id, olusma) FROM trafik.gostergeler) GROUP BY kavsak ORDER BY kavsak"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "table",
+   "title": "Seçili sinyal planı",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "sql",
+     "rawSql": "SELECT kavsak AS Kavsak, argMax(plan, olusma) AS Plan, max(sim_zaman) AS Son_degisim_sn FROM trafik.kararlar WHERE calisma_id = (SELECT argMax(calisma_id, olusma) FROM trafik.gostergeler) GROUP BY kavsak ORDER BY kavsak"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Kuyruk uzunluğu (kavşak başına)",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 0,
+     "queryType": "timeseries",
+     "rawSql": "SELECT $__timeInterval(olusma) AS time, kavsak, avg(kuyruk) AS kuyruk FROM trafik.gostergeler WHERE $__timeFilter(olusma) AND calisma_id = (SELECT argMax(calisma_id, olusma) FROM trafik.gostergeler) GROUP BY time, kavsak ORDER BY time"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Toplam bekleme süresi",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 0,
+     "queryType": "timeseries",
+     "rawSql": "SELECT $__timeInterval(olusma) AS time, kavsak, avg(bekleme) AS bekleme FROM trafik.gostergeler WHERE $__timeFilter(olusma) AND calisma_id = (SELECT argMax(calisma_id, olusma) FROM trafik.gostergeler) GROUP BY time, kavsak ORDER BY time"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 5,
+   "type": "table",
+   "title": "Kontrol değişiklikleri (zaman çizelgesi)",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "sql",
+     "rawSql": "SELECT olusma AS Zaman, sim_zaman AS Sim_sn, kavsak AS Kavsak, plan AS Plan, round(ortalama_kuyruk,1) AS Kuyruk, if(uygulandi=1,'evet','hayir') AS Uygulandi, round(gecikme_ms,0) AS Gecikme_ms FROM trafik.kararlar WHERE calisma_id = (SELECT argMax(calisma_id, olusma) FROM trafik.gostergeler) ORDER BY olusma DESC LIMIT 50"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Uçtan uca gecikme (ms)",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 0,
+     "queryType": "timeseries",
+     "rawSql": "SELECT $__timeInterval(olusma) AS time, kavsak, avg(gecikme_ms) AS gecikme FROM trafik.kararlar WHERE $__timeFilter(olusma) AND calisma_id = (SELECT argMax(calisma_id, olusma) FROM trafik.gostergeler) AND sim_zaman > 0 GROUP BY time, kavsak ORDER BY time"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms"
+    },
+    "overrides": []
+   }
+  }
+ ],
+ "editable": true
+}
